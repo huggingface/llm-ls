@@ -7,7 +7,7 @@ use std::{
 
 use flate2::{write::GzEncoder, Compression};
 use time::OffsetDateTime;
-use xshell::{cmd, Shell};
+use xshell::Shell;
 use zip::{write::FileOptions, DateTime, ZipWriter};
 
 use crate::{flags, project_root};
@@ -45,7 +45,19 @@ fn dist_server(sh: &Shell, release: &str, target: &Target) -> anyhow::Result<()>
     }
 
     let target_name = &target.name;
-    cmd!(sh, "cargo build --manifest-path ./crates/llm-ls/Cargo.toml --bin llm-ls --target {target_name} --release").run()?;
+    sh.cmd("cargo")
+        .args([
+            "build",
+            "--locked",
+            "--manifest-path",
+            "./crates/llm-ls/Cargo.toml",
+            "--bin",
+            "llm-ls",
+            "--target",
+            target_name,
+            "--release",
+        ])
+        .run()?;
 
     let dst = Path::new("dist").join(&target.artifact_name);
     gzip(&target.server_path, &dst.with_extension("gz"))?;
