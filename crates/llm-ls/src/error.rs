@@ -25,8 +25,6 @@ pub enum Error {
     InferenceApi(crate::backend::APIError),
     #[error("You are attempting to parse a result in the API inference format when using the `tgi` backend")]
     InvalidBackend,
-    #[error("FIM requires at least three tokens of context")]
-    InvalidContextWindow,
     #[error("invalid header value: {0}")]
     InvalidHeaderValue(#[from] reqwest::header::InvalidHeaderValue),
     #[error("range out of bounds: {0:?}")]

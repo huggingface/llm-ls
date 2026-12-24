@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-const HF_INFERENCE_API_HOSTNAME: &str = "router.huggingface.co";
+const HF_INFERENCE_API_HOSTNAME: &str = "api-inference.huggingface.co";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,12 +56,8 @@ where
     Option::deserialize(d).map(|b| b.unwrap_or_else(hf_default_url))
 }
 
-fn default_model() -> String {
-    "JetBrains/Mellum-4b-base".to_owned()
-}
-
 fn hf_default_url() -> String {
-    format!("https://{HF_INFERENCE_API_HOSTNAME}/hf-inference")
+    format!("https://{HF_INFERENCE_API_HOSTNAME}")
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -146,7 +142,6 @@ pub struct GetCompletionsParams {
     pub ide: Ide,
     pub fim: FimParams,
     pub api_token: Option<String>,
-    #[serde(default = "default_model")]
     pub model: String,
     #[serde(flatten)]
     pub backend: Backend,
@@ -169,38 +164,4 @@ pub struct Completion {
 pub struct GetCompletionsResult {
     pub request_id: Uuid,
     pub completions: Vec<Completion>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn hf_defaults_to_the_inference_router() {
-        for request in [
-            json!({"backend":"huggingface"}),
-            json!({"backend":"huggingface","url":null}),
-        ] {
-            let backend: Backend = serde_json::from_value(request).unwrap();
-            assert!(backend.is_using_inference_api());
-            assert_eq!(backend.url(), "https://router.huggingface.co/hf-inference");
-        }
-    }
-
-    #[test]
-    fn mellum_is_the_fallback_for_an_omitted_model() {
-        let mut request = json!({
-            "textDocument": {"uri": "file:///example.py"},
-            "position": {"line": 0, "character": 0},
-            "backend": "llamacpp", "url": "http://localhost:8080",
-            "fim": {"enabled": true, "prefix": "<fim_prefix>", "middle": "<fim_middle>", "suffix": "<fim_suffix>"},
-            "tokensToClear": [], "contextWindow": 1024, "tlsSkipVerifyInsecure": false
-        });
-        let params: GetCompletionsParams = serde_json::from_value(request.clone()).unwrap();
-        assert_eq!(params.model, "JetBrains/Mellum-4b-base");
-        request["model"] = json!("local-alias");
-        let params: GetCompletionsParams = serde_json::from_value(request).unwrap();
-        assert_eq!(params.model, "local-alias");
-    }
 }
