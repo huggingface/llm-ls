@@ -99,8 +99,8 @@ fn build_llamacpp_headers(api_token: Option<&String>, ide: Ide) -> Result<Header
 fn parse_llamacpp_text(text: &str) -> Result<Vec<Generation>> {
     match serde_json::from_str(text)? {
         LlamaCppAPIResponse::Generation(completion) => {
-            Ok(completion.choices.into_iter().map(|x| x.into()).collect()) 
-        },
+            Ok(completion.choices.into_iter().map(|x| x.into()).collect())
+        }
         LlamaCppAPIResponse::Error(err) => Err(Error::LlamaCpp(err)),
     }
 }

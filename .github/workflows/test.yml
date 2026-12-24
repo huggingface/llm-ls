@@ -77,11 +77,12 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
 
-      - name: Cargo update
-        run: cargo update
-        
       - name: Build project
-        run: cargo build -r
+        run: cargo build --locked -r
+
+      - name: Run unit tests
+        if: matrix.repo.key == 'simple'
+        run: cargo test --locked --release --workspace
 
       - name: Run testbed
         run: 'cargo run --bin testbed -r -- --api-token $API_TOKEN -r `pwd`/crates/testbed/repositories-ci.yaml -f ${{ matrix.repo.name }} -p ${{ matrix.repo.parallel }}'
