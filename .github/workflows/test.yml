@@ -12,7 +12,19 @@ concurrency:
 permissions: {}
 
 jobs:
+  test:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - run: cargo build --locked --release --workspace
+      - run: cargo test --locked --release --workspace
+      - run: timeout 60 python3 .github/fim_smoke.py
+
+  # Hosted FIM needs a deployed model. Keep the matrix available for configured endpoints.
   testbed:
+    if: github.event_name == 'workflow_dispatch' || vars.TESTBED_URL != ''
     permissions:
       contents: read
     strategy:
@@ -80,19 +92,25 @@ jobs:
       - name: Build project
         run: cargo build --locked -r
 
-      - name: Run unit tests
-        if: matrix.repo.key == 'simple'
-        run: cargo test --locked --release --workspace
+      - name: Configure hosted inference endpoint
+        if: vars.TESTBED_URL != ''
+        env:
+          TESTBED_URL: ${{ vars.TESTBED_URL }}
+        run: |
+          for file in crates/testbed/repositories{,-ci}.yaml; do
+            printf '\n%s\n' "url: $TESTBED_URL" >> "$file"
+          done
+        shell: bash
 
       - name: Run testbed
-        run: 'cargo run --bin testbed -r -- --api-token $API_TOKEN -r `pwd`/crates/testbed/repositories-ci.yaml -f ${{ matrix.repo.name }} -p ${{ matrix.repo.parallel }}'
+        run: 'target/release/testbed --api-token "$API_TOKEN" -r `pwd`/crates/testbed/repositories-ci.yaml -f ${{ matrix.repo.name }} -p ${{ matrix.repo.parallel }}'
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         env:
           API_TOKEN: ${{ secrets.API_TOKEN }}
           LOG_LEVEL: ${{ github.run_attempt > 1 && 'debug' || 'info' }}
 
       - name: Run testbed
-        run: 'cargo run --bin testbed -r -- --api-token $API_TOKEN -f ${{ matrix.repo.name }} -p ${{ matrix.repo.parallel }}'
+        run: 'target/release/testbed --api-token "$API_TOKEN" -f ${{ matrix.repo.name }} -p ${{ matrix.repo.parallel }}'
         if: github.event_name == 'workflow_dispatch'
         env:
           API_TOKEN: ${{ secrets.API_TOKEN }}

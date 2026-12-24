@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-const HF_INFERENCE_API_HOSTNAME: &str = "api-inference.huggingface.co";
+const HF_INFERENCE_API_HOSTNAME: &str = "router.huggingface.co";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +61,7 @@ fn default_model() -> String {
 }
 
 fn hf_default_url() -> String {
-    format!("https://{HF_INFERENCE_API_HOSTNAME}")
+    format!("https://{HF_INFERENCE_API_HOSTNAME}/hf-inference")
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -175,6 +175,18 @@ pub struct GetCompletionsResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hf_defaults_to_the_inference_router() {
+        for request in [
+            json!({"backend":"huggingface"}),
+            json!({"backend":"huggingface","url":null}),
+        ] {
+            let backend: Backend = serde_json::from_value(request).unwrap();
+            assert!(backend.is_using_inference_api());
+            assert_eq!(backend.url(), "https://router.huggingface.co/hf-inference");
+        }
+    }
 
     #[test]
     fn mellum_is_the_fallback_for_an_omitted_model() {
