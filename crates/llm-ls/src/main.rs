@@ -142,10 +142,23 @@ fn build_prompt(
     pos: Position,
     text: &Rope,
     fim: &FimParams,
-    tokenizer: Option<Arc<Tokenizer>>,
+    tokenizer: Option<&Tokenizer>,
     context_window: usize,
 ) -> Result<String> {
     let t = Instant::now();
+    let options = tokenizers::EncodeOptions::no_specials()
+        .without_padding()
+        .without_truncation();
+    let mut ids = Vec::new();
+    let mut count = |line: &str| -> Result<usize> {
+        if let Some(tokenizer) = tokenizer {
+            ids.clear();
+            tokenizer.encode_into(line, &options, &mut ids)?;
+            Ok(ids.len())
+        } else {
+            Ok(line.len())
+        }
+    };
     if fim.enabled {
         let mut remaining_token_count = context_window - 3; // account for FIM tokens
         let mut before_iter = text.lines_at(pos.line as usize + 1).reversed();
@@ -165,11 +178,7 @@ fn build_prompt(
         while before_line.is_some() || after_line.is_some() {
             if let Some(before_line) = before_line {
                 let before_line = before_line.to_string();
-                let tokens = if let Some(tokenizer) = tokenizer.clone() {
-                    tokenizer.encode(before_line.clone(), false)?.len()
-                } else {
-                    before_line.len()
-                };
+                let tokens = count(&before_line)?;
                 if tokens > remaining_token_count {
                     break;
                 }
@@ -178,11 +187,7 @@ fn build_prompt(
             }
             if let Some(after_line) = after_line {
                 let after_line = after_line.to_string();
-                let tokens = if let Some(tokenizer) = tokenizer.clone() {
-                    tokenizer.encode(after_line.clone(), false)?.len()
-                } else {
-                    after_line.len()
-                };
+                let tokens = count(&after_line)?;
                 if tokens > remaining_token_count {
                     break;
                 }
@@ -214,11 +219,7 @@ fn build_prompt(
                 first = false;
             }
             let line = line.to_string();
-            let tokens = if let Some(tokenizer) = tokenizer.clone() {
-                tokenizer.encode(line.clone(), false)?.len()
-            } else {
-                line.len()
-            };
+            let tokens = count(&line)?;
             if tokens > remaining_token_count {
                 break;
             }
@@ -371,7 +372,7 @@ async fn get_tokenizer(
     }
     if let Some(config) = tokenizer_config {
         let tokenizer = match config {
-            TokenizerConfig::Local { path } => match Tokenizer::from_file(path) {
+            TokenizerConfig::Local { path } => match tokenizers::from_file(path) {
                 Ok(tokenizer) => Some(Arc::new(tokenizer)),
                 Err(err) => {
                     error!("error loading tokenizer from file: {err}");
@@ -393,7 +394,7 @@ async fn get_tokenizer(
                 let url =
                     format!("https://huggingface.co/{repository}/resolve/main/tokenizer.json");
                 download_tokenizer_file(http_client, &url, api_token.as_ref(), &path, ide).await?;
-                match Tokenizer::from_file(path) {
+                match tokenizers::from_file(path) {
                     Ok(tokenizer) => Some(Arc::new(tokenizer)),
                     Err(err) => {
                         error!("error loading tokenizer from file: {err}");
@@ -403,7 +404,7 @@ async fn get_tokenizer(
             }
             TokenizerConfig::Download { url, to } => {
                 download_tokenizer_file(http_client, url, None, &to, ide).await?;
-                match Tokenizer::from_file(to) {
+                match tokenizers::from_file(to) {
                     Ok(tokenizer) => Some(Arc::new(tokenizer)),
                     Err(err) => {
                         error!("error loading tokenizer from file: {err}");
@@ -558,7 +559,7 @@ impl LlmService {
                 params.text_document_position.position,
                 &document.text,
                 &params.fim,
-                tokenizer,
+                tokenizer.as_deref(),
                 params.context_window,
             )?;
 
