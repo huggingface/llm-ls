@@ -251,8 +251,8 @@ async fn request_completion(
         &params.model,
         params.disable_url_path_completion,
     );
-    info!(?headers, url, "sending request to backend");
-    debug!(?headers, body = ?json, url, "sending request to backend");
+    info!(url, "sending request to backend");
+    debug!(body = ?json, url, "sending request to backend");
     let res = http_client
         .post(url)
         .json(&json)
