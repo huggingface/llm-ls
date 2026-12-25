@@ -230,5 +230,6 @@ mod tests {
             prompt(5).unwrap(),
             "<fim_prefix>ab<fim_suffix>ab<fim_middle>"
         );
+        assert!(matches!(prompt(2), Err(Error::InvalidContextWindow)));
     }
 }

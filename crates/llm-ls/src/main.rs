@@ -161,7 +161,9 @@ fn build_prompt(
         }
     };
     if fim.enabled {
-        let mut remaining_token_count = context_window - 3; // account for FIM tokens
+        let mut remaining_token_count = context_window
+            .checked_sub(3)
+            .ok_or(Error::InvalidContextWindow)?;
         let mut before_iter = text.lines_at(pos.line as usize + 1).reversed();
         let mut after_iter = text.lines_at(pos.line as usize);
         let mut before_line = before_iter.next();
