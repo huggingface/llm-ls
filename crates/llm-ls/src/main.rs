@@ -1,17 +1,17 @@
 use clap::Parser;
 use custom_types::llm_ls::{
     AcceptCompletionParams, Backend, Completion, FimParams, GetCompletionsParams,
-    GetCompletionsResult, Ide, RejectCompletionParams, TokenizerConfig,
+    GetCompletionsResult, RejectCompletionParams,
 };
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokenizers::Tokenizer;
-use tokio::io::AsyncWriteExt;
+
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result as LspResult;
@@ -30,6 +30,7 @@ mod backend;
 mod document;
 mod error;
 mod language_id;
+mod tokenizer;
 
 const MAX_WARNING_REPEAT: Duration = Duration::from_secs(3_600);
 pub const NAME: &str = "llm-ls";
@@ -133,7 +134,7 @@ struct LlmService {
     http_client: reqwest::Client,
     unsafe_http_client: reqwest::Client,
     workspace_folders: Arc<RwLock<Option<Vec<WorkspaceFolder>>>>,
-    tokenizer_map: Arc<RwLock<HashMap<String, Arc<Tokenizer>>>>,
+    tokenizers: tokenizer::TokenizerCache,
     unauthenticated_warn_at: Arc<RwLock<SystemTime>>,
     position_encoding: Arc<RwLock<document::PositionEncodingKind>>,
 }
@@ -303,125 +304,6 @@ fn format_generations(
         .collect()
 }
 
-async fn download_tokenizer_file(
-    http_client: &reqwest::Client,
-    url: &str,
-    api_token: Option<&String>,
-    to: impl AsRef<Path>,
-    ide: Ide,
-) -> Result<()> {
-    if to.as_ref().exists() {
-        return Ok(());
-    }
-    tokio::fs::create_dir_all(to.as_ref().parent().ok_or(Error::InvalidTokenizerPath)?).await?;
-    let headers = build_headers(&Backend::default(), api_token, ide)?;
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .open(to)
-        .await?;
-    let http_client = http_client.clone();
-    let url = url.to_owned();
-    // TODO:
-    // - create oneshot channel to send result of tokenizer download to display error message
-    // to user?
-    // - retry logic?
-    tokio::spawn(async move {
-        let res = match http_client.get(url).headers(headers).send().await {
-            Ok(res) => res,
-            Err(err) => {
-                error!("error sending download request for the tokenzier file: {err}");
-                return;
-            }
-        };
-        let res = match res.error_for_status() {
-            Ok(res) => res,
-            Err(err) => {
-                error!("API replied with error to the tokenizer file download: {err}");
-                return;
-            }
-        };
-        let bytes = match res.bytes().await {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                error!("error while streaming tokenizer file bytes: {err}");
-                return;
-            }
-        };
-        match file.write_all(&bytes).await {
-            Ok(_) => (),
-            Err(err) => {
-                error!("error writing the tokenizer file to disk: {err}");
-            }
-        };
-    })
-    .await?;
-    Ok(())
-}
-
-async fn get_tokenizer(
-    model: &str,
-    tokenizer_map: &mut HashMap<String, Arc<Tokenizer>>,
-    tokenizer_config: Option<&TokenizerConfig>,
-    http_client: &reqwest::Client,
-    cache_dir: impl AsRef<Path>,
-    ide: Ide,
-) -> Result<Option<Arc<Tokenizer>>> {
-    if let Some(tokenizer) = tokenizer_map.get(model) {
-        return Ok(Some(tokenizer.clone()));
-    }
-    if let Some(config) = tokenizer_config {
-        let tokenizer = match config {
-            TokenizerConfig::Local { path } => match tokenizers::from_file(path) {
-                Ok(tokenizer) => Some(Arc::new(tokenizer)),
-                Err(err) => {
-                    error!("error loading tokenizer from file: {err}");
-                    None
-                }
-            },
-            TokenizerConfig::HuggingFace {
-                repository,
-                api_token,
-            } => {
-                let (org, repo) = repository
-                    .split_once('/')
-                    .ok_or(Error::InvalidRepositoryId)?;
-                let path = cache_dir
-                    .as_ref()
-                    .join(org)
-                    .join(repo)
-                    .join("tokenizer.json");
-                let url =
-                    format!("https://huggingface.co/{repository}/resolve/main/tokenizer.json");
-                download_tokenizer_file(http_client, &url, api_token.as_ref(), &path, ide).await?;
-                match tokenizers::from_file(path) {
-                    Ok(tokenizer) => Some(Arc::new(tokenizer)),
-                    Err(err) => {
-                        error!("error loading tokenizer from file: {err}");
-                        None
-                    }
-                }
-            }
-            TokenizerConfig::Download { url, to } => {
-                download_tokenizer_file(http_client, url, None, &to, ide).await?;
-                match tokenizers::from_file(to) {
-                    Ok(tokenizer) => Some(Arc::new(tokenizer)),
-                    Err(err) => {
-                        error!("error loading tokenizer from file: {err}");
-                        None
-                    }
-                }
-            }
-        };
-        if let Some(tokenizer) = tokenizer.clone() {
-            tokenizer_map.insert(model.to_owned(), tokenizer.clone());
-        }
-        Ok(tokenizer)
-    } else {
-        Ok(None)
-    }
-}
-
 // TODO: add configuration parameter to disable path auto-complete?
 fn build_url(backend: Backend, model: &str, disable_url_path_completion: bool) -> String {
     if disable_url_path_completion {
@@ -546,18 +428,22 @@ impl LlmService {
                 return Ok(GetCompletionsResult { request_id, completions: vec![]});
             }
 
-            let tokenizer = get_tokenizer(
-                &params.model,
-                &mut *self.tokenizer_map.write().await,
-                params.tokenizer_config.as_ref(),
-                &self.http_client,
-                &self.cache_dir,
-                params.ide,
-            )
-            .await?;
+            let text = document.text.clone();
+            drop(document_map);
+            let tokenizer = match self.tokenizers.get(
+                params.tokenizer_config.as_ref(), &self.http_client, &self.cache_dir, params.ide,
+            ).await {
+                Ok(tokenizer) => tokenizer,
+                Err(err) => {
+                    warn!("tokenizer unavailable: {err}");
+                    self.client.show_message(MessageType::WARNING,
+                        "Could not load the configured tokenizer. Counting bytes for context until the next retry in one minute.").await;
+                    None
+                }
+            };
             let prompt = build_prompt(
                 params.text_document_position.position,
-                &document.text,
+                &text,
                 &params.fim,
                 tokenizer.as_deref(),
                 params.context_window,
@@ -772,7 +658,7 @@ async fn main() {
         http_client,
         unsafe_http_client,
         workspace_folders: Arc::new(RwLock::new(None)),
-        tokenizer_map: Arc::new(RwLock::new(HashMap::new())),
+        tokenizers: tokenizer::TokenizerCache::default(),
         unauthenticated_warn_at: Arc::new(RwLock::new(
             SystemTime::now()
                 .checked_sub(MAX_WARNING_REPEAT)
