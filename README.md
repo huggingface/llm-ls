@@ -13,7 +13,7 @@ The goal of llm-ls is to provide a common platform for IDE extensions to be buil
 
 Uses the current file as context to generate the prompt. Can use "fill in the middle" or not depending on your needs.
 
-It also makes sure that you are within the context window of the model by tokenizing the prompt.
+It estimates the prompt budget by tokenizing lines around the cursor. Without a configured tokenizer, it counts UTF-8 bytes.
 
 ### Telemetry
 
